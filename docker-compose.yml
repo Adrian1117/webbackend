@@ -1,0 +1,271 @@
+version: '3.9'
+
+services:
+  # ============================
+  # BASES DE DATOS (una por servicio)
+  # ============================
+  db-auth:
+    image: postgres:16-alpine
+    container_name: db-auth
+    environment:
+      POSTGRES_DB: ${AUTH_DB_NAME:-auth_db}
+      POSTGRES_USER: ${AUTH_DB_USER:-auth_user}
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:-auth_pass_2026}
+    volumes:
+      - auth_data:/var/lib/postgresql/data
+    ports:
+      - "5433:5432"
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AUTH_DB_USER:-auth_user} -d ${AUTH_DB_NAME:-auth_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-pacientes:
+    image: postgres:16-alpine
+    container_name: db-pacientes
+    environment:
+      POSTGRES_DB: ${PACIENTES_DB_NAME:-pacientes_db}
+      POSTGRES_USER: ${PACIENTES_DB_USER:-pacientes_user}
+      POSTGRES_PASSWORD: ${PACIENTES_DB_PASSWORD:-pacientes_pass_2026}
+    volumes:
+      - pacientes_data:/var/lib/postgresql/data
+    ports:
+      - "5434:5432"
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${PACIENTES_DB_USER:-pacientes_user} -d ${PACIENTES_DB_NAME:-pacientes_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-citas:
+    image: postgres:16-alpine
+    container_name: db-citas
+    environment:
+      POSTGRES_DB: ${CITAS_DB_NAME:-citas_db}
+      POSTGRES_USER: ${CITAS_DB_USER:-citas_user}
+      POSTGRES_PASSWORD: ${CITAS_DB_PASSWORD:-citas_pass_2026}
+    volumes:
+      - citas_data:/var/lib/postgresql/data
+    ports:
+      - "5435:5432"
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${CITAS_DB_USER:-citas_user} -d ${CITAS_DB_NAME:-citas_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-historial:
+    image: postgres:16-alpine
+    container_name: db-historial
+    environment:
+      POSTGRES_DB: ${HISTORIAL_DB_NAME:-historial_db}
+      POSTGRES_USER: ${HISTORIAL_DB_USER:-historial_user}
+      POSTGRES_PASSWORD: ${HISTORIAL_DB_PASSWORD:-historial_pass_2026}
+    volumes:
+      - historial_data:/var/lib/postgresql/data
+    ports:
+      - "5436:5432"
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${HISTORIAL_DB_USER:-historial_user} -d ${HISTORIAL_DB_NAME:-historial_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  db-notificaciones:
+    image: postgres:16-alpine
+    container_name: db-notificaciones
+    environment:
+      POSTGRES_DB: ${NOTIFICACIONES_DB_NAME:-notificaciones_db}
+      POSTGRES_USER: ${NOTIFICACIONES_DB_USER:-notificaciones_user}
+      POSTGRES_PASSWORD: ${NOTIFICACIONES_DB_PASSWORD:-notificaciones_pass_2026}
+    volumes:
+      - notificaciones_data:/var/lib/postgresql/data
+    ports:
+      - "5437:5432"
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${NOTIFICACIONES_DB_USER:-notificaciones_user} -d ${NOTIFICACIONES_DB_NAME:-notificaciones_db}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # ============================
+  # MESSAGE BROKER
+  # ============================
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: rabbitmq
+    ports:
+      - "5672:5672"   # protocolo AMQP
+      - "15672:15672" # panel de administracion web (usuario/clave: guest/guest)
+    networks:
+      - odontologico-net
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  # ============================
+  # MICROSERVICIOS
+  # ============================
+  auth-service:
+    build: ./services/auth-service
+    container_name: auth-service
+    env_file: ./services/auth-service/.env
+    environment:
+      DB_HOST: db-auth
+      PACIENTES_SERVICE_URL: http://pacientes-service:3002
+    depends_on:
+      db-auth:
+        condition: service_healthy
+      pacientes-service:
+        condition: service_started
+    ports:
+      - "3001:3001"
+    networks:
+      - odontologico-net
+
+  pacientes-service:
+    build: ./services/pacientes-service
+    container_name: pacientes-service
+    env_file: ./services/pacientes-service/.env
+    environment:
+      DB_HOST: db-pacientes
+    depends_on:
+      db-pacientes:
+        condition: service_healthy
+    ports:
+      - "3002:3002"
+    networks:
+      - odontologico-net
+
+  citas-service:
+    build: ./services/citas-service
+    container_name: citas-service
+    env_file: ./services/citas-service/.env
+    environment:
+      DB_HOST: db-citas
+      PACIENTES_SERVICE_URL: http://pacientes-service:3002
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    depends_on:
+      db-citas:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      pacientes-service:
+        condition: service_started
+    ports:
+      - "3003:3003"
+    networks:
+      - odontologico-net
+
+  historial-service:
+    build: ./services/historial-service
+    container_name: historial-service
+    env_file: ./services/historial-service/.env
+    environment:
+      DB_HOST: db-historial
+    depends_on:
+      db-historial:
+        condition: service_healthy
+    ports:
+      - "3004:3004"
+    networks:
+      - odontologico-net
+
+  notificaciones-service:
+    build: ./services/notificaciones-service
+    container_name: notificaciones-service
+    env_file: ./services/notificaciones-service/.env
+    environment:
+      DB_HOST: db-notificaciones
+      RABBITMQ_URL: amqp://rabbitmq:5672
+    depends_on:
+      db-notificaciones:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    ports:
+      - "3005:3005"
+    networks:
+      - odontologico-net
+
+  dashboard-service:
+    build: ./services/dashboard-service
+    container_name: dashboard-service
+    env_file: ./services/dashboard-service/.env
+    environment:
+      PACIENTES_SERVICE_URL: http://pacientes-service:3002
+      CITAS_SERVICE_URL: http://citas-service:3003
+      NOTIFICACIONES_SERVICE_URL: http://notificaciones-service:3005
+    depends_on:
+      - pacientes-service
+      - citas-service
+      - notificaciones-service
+    ports:
+      - "3006:3006"
+    networks:
+      - odontologico-net
+
+  chatbot-service:
+    build: ./services/chatbot-service
+    container_name: chatbot-service
+    env_file: ./services/chatbot-service/.env
+    environment:
+      CITAS_SERVICE_URL: http://citas-service:3003
+    depends_on:
+      - citas-service
+    ports:
+      - "3007:3007"
+    networks:
+      - odontologico-net
+
+  # ============================
+  # API GATEWAY (punto de entrada unico)
+  # ============================
+  api-gateway:
+    build: ./api-gateway
+    container_name: api-gateway
+    env_file: ./api-gateway/.env
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:3001
+      PACIENTES_SERVICE_URL: http://pacientes-service:3002
+      CITAS_SERVICE_URL: http://citas-service:3003
+      HISTORIAL_SERVICE_URL: http://historial-service:3004
+      NOTIFICACIONES_SERVICE_URL: http://notificaciones-service:3005
+      DASHBOARD_SERVICE_URL: http://dashboard-service:3006
+      CHATBOT_SERVICE_URL: http://chatbot-service:3007
+    depends_on:
+      - auth-service
+      - pacientes-service
+      - citas-service
+      - historial-service
+      - notificaciones-service
+      - dashboard-service
+      - chatbot-service
+    ports:
+      - "3000:3000"
+    networks:
+      - odontologico-net
+
+networks:
+  odontologico-net:
+    driver: bridge
+
+volumes:
+  auth_data:
+  pacientes_data:
+  citas_data:
+  historial_data:
+  notificaciones_data:
